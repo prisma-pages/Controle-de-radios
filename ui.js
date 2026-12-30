@@ -239,6 +239,50 @@
         requestAnimationFrame(step);
     }
 
+    // --- Indicador de Conexão & Última Sincronização ---
+    function formatSyncTime(dateObj) {
+        if (!dateObj || !(dateObj instanceof Date) || isNaN(dateObj.getTime())) {
+            return '--:--:--';
+        }
+        return dateObj.toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit'
+        });
+    }
+
+    function updateConnectionStatus(syncState) {
+        const dot = document.getElementById('connDot');
+        const text = document.getElementById('connText');
+        const lastSyncEl = document.getElementById('connLastSync');
+        const statusBox = document.getElementById('connStatusBox');
+        const mobileBadge = document.getElementById('mobileConnBadge');
+
+        const st = syncState?.status || 'syncing';
+        const timeStr = formatSyncTime(syncState?.lastSyncAt);
+
+        let label = 'Sincronizando...';
+        let shortLabel = 'Sync';
+        if (st === 'online') {
+            label = 'API Conectada';
+            shortLabel = 'Online';
+        } else if (st === 'error') {
+            label = 'Erro de Conexão';
+            shortLabel = 'Offline';
+        }
+
+        const tooltip = `${label} — Última sinc.: ${timeStr}`;
+
+        if (dot) dot.className = `conn-dot ${st}`;
+        if (text) text.textContent = label;
+        if (lastSyncEl) lastSyncEl.textContent = `Última sinc.: ${timeStr}`;
+        if (statusBox) statusBox.title = tooltip;
+        if (mobileBadge) {
+            mobileBadge.textContent = shortLabel;
+            mobileBadge.title = tooltip;
+        }
+    }
+
     global.RadioCtrlUI = {
         initTheme,
         toggleTheme,
@@ -256,6 +300,7 @@
         normalizeStatus,
         getStatusMeta,
         getMovTipoMeta,
-        animateCounter
+        animateCounter,
+        updateConnectionStatus
     };
 })(window);
