@@ -58,8 +58,16 @@
         }
     }
 
+    async function validarSenha(senha) {
+        return request({
+            method: 'POST',
+            data: { action: 'validarSenha', senha: senha }
+        });
+    }
+
     global.RadioCtrlAPI = {
         request,
+        validarSenha,
         getSyncState,
         onSyncChange
     };
