@@ -7,6 +7,8 @@
     <title>RádioCtrl — Sistema Inteligente de Gestão de Rádios e Baterias</title>
     <meta name="description"
         content="Sistema inteligente de gestão de rádios comunicadores e baterias com dashboard operacional em tempo real, bipagem rápida, controle de manutenção e auditoria." />
+    <link rel="icon" type="image/svg+xml"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232f5d50' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.9 19.1C1 15.2 1 8.8 4.9 4.9'/%3E%3Ccircle cx='12' cy='12' r='2'/%3E%3Cpath d='M19.1 4.9C23 8.8 23 15.2 19.1 19.1'/%3E%3C/svg%3E" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -19,7 +21,7 @@
     <!-- Mobile Top Header (< 768px) -->
     <header class="mobile-header">
         <div class="brand-mark">
-            <div class="brand-icon" style="width:30px;height:30px;">
+            <div class="brand-icon brand-icon-sm">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none"
                     stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9" />
@@ -29,7 +31,7 @@
                     <path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1" />
                 </svg>
             </div>
-            <span class="brand-name" style="font-size:1rem;">RádioCtrl</span>
+            <span class="brand-name brand-name-sm">RádioCtrl</span>
         </div>
         <div class="mobile-header-right">
             <span class="mobile-clock" id="mobileClockTime">00:00</span>
@@ -151,9 +153,12 @@
                     <span class="sidebar-footer-label" id="themeLabel">Modo Escuro</span>
                 </button>
 
-                <div class="sidebar-util-static" title="Status da sincronização">
+                <div class="sidebar-util-static" id="connStatusBox" title="Status da sincronização">
                     <span class="conn-dot syncing" id="connDot"></span>
-                    <span class="sidebar-footer-label" id="connText">Conectando...</span>
+                    <div class="conn-info sidebar-footer-label">
+                        <span class="conn-status-title" id="connText">Conectando...</span>
+                        <span class="conn-last-sync" id="connLastSync">Última sinc.: --:--:--</span>
+                    </div>
                 </div>
             </div>
         </aside>
@@ -275,50 +280,90 @@
                     </button>
                 </div>
 
-                <!-- KPI Grid Compacto: Baterias -->
+                <!-- KPI Grid: Baterias -->
                 <div class="kpi-section-label">Baterias</div>
-                <div class="kpi-grid-compact">
-                    <button type="button" class="kpi-mini-card" data-kpi-group="bateria" data-kpi="todos"
+                <div class="kpi-grid">
+                    <button type="button" class="kpi-card" data-kpi-group="bateria" data-kpi="todos"
                         onclick="RadioCtrl.filterDashboardByKpi('BATERIA', 'todos')">
-                        <div class="kpi-mini-left">
-                            <span class="kpi-mini-label">Total de Baterias</span>
-                            <span class="kpi-mini-value" id="kpiBatTotal">0</span>
+                        <div class="kpi-top">
+                            <span class="kpi-label">Total de Baterias</span>
+                            <span class="kpi-icon-box">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
+                                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <rect x="2" y="7" width="16" height="10" rx="2" />
+                                    <line x1="22" y1="11" x2="22" y2="13" />
+                                </svg>
+                            </span>
                         </div>
-                        <span class="kpi-icon-box">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="17" height="17" viewBox="0 0 24 24"
-                                fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
-                                stroke-linejoin="round">
-                                <rect x="2" y="7" width="16" height="10" rx="2" />
-                                <line x1="22" y1="11" x2="22" y2="13" />
-                            </svg>
-                        </span>
+                        <div class="kpi-value-row">
+                            <span class="kpi-value" id="kpiBatTotal">0</span>
+                        </div>
                     </button>
 
-                    <button type="button" class="kpi-mini-card" data-kpi-group="bateria" data-kpi="disponivel"
+                    <button type="button" class="kpi-card" data-kpi-group="bateria" data-kpi="disponivel"
                         onclick="RadioCtrl.filterDashboardByKpi('BATERIA', 'disponivel')">
-                        <div class="kpi-mini-left">
-                            <span class="kpi-mini-label">Disponíveis</span>
-                            <span class="kpi-mini-value" id="kpiBatDisponivel">0</span>
+                        <div class="kpi-top">
+                            <span class="kpi-label">Disponíveis</span>
+                            <span class="kpi-icon-box ok">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
+                                    fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                            </span>
                         </div>
-                        <span class="kpi-pct ok" id="pctBatDisponivel">0%</span>
+                        <div class="kpi-value-row">
+                            <span class="kpi-value" id="kpiBatDisponivel">0</span>
+                            <span class="kpi-pct ok" id="pctBatDisponivel">0%</span>
+                        </div>
+                        <div class="kpi-progress">
+                            <div class="kpi-progress-bar ok" id="barBatDisponivel"></div>
+                        </div>
                     </button>
 
-                    <button type="button" class="kpi-mini-card" data-kpi-group="bateria" data-kpi="em uso"
+                    <button type="button" class="kpi-card" data-kpi-group="bateria" data-kpi="em uso"
                         onclick="RadioCtrl.filterDashboardByKpi('BATERIA', 'em uso')">
-                        <div class="kpi-mini-left">
-                            <span class="kpi-mini-label">Em Uso</span>
-                            <span class="kpi-mini-value" id="kpiBatEmUso">0</span>
+                        <div class="kpi-top">
+                            <span class="kpi-label">Em Uso</span>
+                            <span class="kpi-icon-box use">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
+                                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                                    <circle cx="9" cy="7" r="4" />
+                                </svg>
+                            </span>
                         </div>
-                        <span class="kpi-pct use" id="pctBatEmUso">0%</span>
+                        <div class="kpi-value-row">
+                            <span class="kpi-value" id="kpiBatEmUso">0</span>
+                            <span class="kpi-pct use" id="pctBatEmUso">0%</span>
+                        </div>
+                        <div class="kpi-progress">
+                            <div class="kpi-progress-bar use" id="barBatEmUso"></div>
+                        </div>
                     </button>
 
-                    <button type="button" class="kpi-mini-card" data-kpi-group="bateria" data-kpi="manutencao"
+                    <button type="button" class="kpi-card" data-kpi-group="bateria" data-kpi="manutencao"
                         onclick="RadioCtrl.filterDashboardByKpi('BATERIA', 'manutencao')">
-                        <div class="kpi-mini-left">
-                            <span class="kpi-mini-label">Em Manutenção</span>
-                            <span class="kpi-mini-value" id="kpiBatManutencao">0</span>
+                        <div class="kpi-top">
+                            <span class="kpi-label">Em Manutenção</span>
+                            <span class="kpi-icon-box alert">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24"
+                                    fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+                                    stroke-linejoin="round">
+                                    <path
+                                        d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+                                </svg>
+                            </span>
                         </div>
-                        <span class="kpi-pct alert" id="pctBatManutencao">0%</span>
+                        <div class="kpi-value-row">
+                            <span class="kpi-value" id="kpiBatManutencao">0</span>
+                            <span class="kpi-pct alert" id="pctBatManutencao">0%</span>
+                        </div>
+                        <div class="kpi-progress">
+                            <div class="kpi-progress-bar alert" id="barBatManutencao"></div>
+                        </div>
                     </button>
                 </div>
 
@@ -337,13 +382,13 @@
                             </svg>
                             <h2 class="card-title">Bipar Retirada / Devolução</h2>
                         </div>
-                        <span class="muted" style="font-size:0.8rem;">Aceita Rádios e Baterias · Detecção automática</span>
+                        <span class="text-sm-muted">Aceita Rádios e Baterias · Detecção automática</span>
                     </div>
 
                     <div class="card-body">
                         <div class="bipar-grid">
                             <!-- Passo 1: ID do Equipamento -->
-                            <div class="step-field">
+                            <div class="step-field autocomplete-wrapper">
                                 <label class="step-label" for="inputRadio">
                                     <span class="step-num">1</span> ID do Equipamento
                                 </label>
@@ -355,9 +400,10 @@
                                         <circle cx="12" cy="12" r="2" />
                                         <path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1" />
                                     </svg>
-                                    <input type="text" id="inputRadio" class="mono-input"
-                                        placeholder="Ex: RAD-001 ou BAT-001" autocomplete="off" />
+                                    <input type="text" id="inputRadio" class="mono-input uppercase-input"
+                                        placeholder="Ex: MOTG2-01 ou BATG2-01" autocomplete="off" />
                                 </div>
+                                <div class="autocomplete-dropdown" id="equipAutocomplete"></div>
                                 <div class="step-hint" id="radioPreviewHint"></div>
                             </div>
 
@@ -393,8 +439,8 @@
                                         <polyline points="14 2 14 8 20 8" />
                                         <line x1="16" y1="13" x2="8" y2="13" />
                                     </svg>
-                                    <input type="text" id="inputObservacao" placeholder="Turno, frente ou nota..."
-                                        autocomplete="off" />
+                                    <input type="text" id="inputObservacao" class="uppercase-input"
+                                        placeholder="Turno, frente ou nota..." autocomplete="off" />
                                 </div>
                                 <div class="step-hint"></div>
                             </div>
@@ -424,7 +470,7 @@
                         <div class="card-title-group">
                             <h2 class="card-title">Status dos Equipamentos em Tempo Real</h2>
                             <span class="live-badge"><span class="live-pulse"></span>Ao vivo</span>
-                            <span class="muted" id="dashTableCount" style="font-size:0.8rem;"></span>
+                            <span class="text-sm-muted" id="dashTableCount"></span>
                         </div>
 
                         <div class="table-toolbar">
@@ -446,7 +492,8 @@
                                     <button type="button" class="filter-pill" data-cat="RADIO"
                                         onclick="RadioCtrl.setDashboardCategoryFilter('RADIO')">Apenas Rádios</button>
                                     <button type="button" class="filter-pill" data-cat="BATERIA"
-                                        onclick="RadioCtrl.setDashboardCategoryFilter('BATERIA')">Apenas Baterias</button>
+                                        onclick="RadioCtrl.setDashboardCategoryFilter('BATERIA')">Apenas
+                                        Baterias</button>
                                 </div>
 
                                 <span class="filter-divider"></span>
@@ -466,7 +513,7 @@
                     </div>
 
                     <div class="table-wrapper">
-                        <table class="data-table">
+                        <table class="data-table table-status-live">
                             <thead>
                                 <tr>
                                     <th>ID</th>
@@ -503,27 +550,27 @@
                         </div>
                         <h2>Acesso Administrativo</h2>
                         <p>Digite a senha de administrador para consultar e exportar o histórico de movimentações.</p>
-                        <div class="form-group" style="text-align:left;margin-bottom:14px;">
+                        <div class="form-group auth-field-group">
                             <label class="form-label" for="inputAuthGateHistSenha">Senha de Administrador</label>
                             <div class="input-box">
                                 <input type="password" id="inputAuthGateHistSenha" placeholder="Digite a senha..."
                                     onkeydown="if(event.key==='Enter') RadioCtrl.authenticateAdmin('historico')" />
                             </div>
                         </div>
-                        <button type="button" class="btn-primary" style="width:100%;"
+                        <button type="button" class="btn-primary w-full"
                             onclick="RadioCtrl.authenticateAdmin('historico')">Desbloquear Acesso</button>
                         <div class="feedback-banner" id="feedbackAuthGateHist"></div>
                     </div>
                 </div>
 
                 <!-- Conteúdo Autenticado -->
-                <div id="historicoContent" style="display:none;">
+                <div id="historicoContent" class="is-hidden">
                     <header class="page-header">
                         <div>
                             <h1 class="page-title">Histórico de Movimentações</h1>
                             <p class="page-subtitle">Auditoria completa de Rádios e Baterias</p>
                         </div>
-                        <div class="page-header-actions" style="flex-wrap:wrap;">
+                        <div class="page-header-actions flex-wrap">
                             <button type="button" class="btn-secondary" onclick="RadioCtrl.lockAdminAccess()">
                                 <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24"
                                     fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
@@ -565,21 +612,21 @@
                         </div>
                         <div class="mini-stat-card">
                             <span class="mini-stat-label">Retiradas</span>
-                            <span class="mini-stat-value" id="histStatRetiradas" style="color:var(--status-use);">0</span>
+                            <span class="mini-stat-value stat-use" id="histStatRetiradas">0</span>
                         </div>
                         <div class="mini-stat-card">
                             <span class="mini-stat-label">Devoluções / Manutenções</span>
-                            <span class="mini-stat-value" id="histStatOutros" style="color:var(--status-ok);">0</span>
+                            <span class="mini-stat-value stat-ok" id="histStatOutros">0</span>
                         </div>
                     </div>
 
                     <!-- Filtros -->
                     <section class="card">
                         <div class="card-body">
-                            <div class="hist-filters-grid" style="grid-template-columns:1.3fr 0.9fr 0.9fr 0.85fr 0.85fr;">
+                            <div class="hist-filters-grid hist-filters-grid-5">
                                 <div class="form-group">
                                     <label class="form-label" for="histSearch">Busca por texto</label>
-                                    <div class="input-box" style="height:40px;">
+                                    <div class="input-box h-40">
                                         <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15"
                                             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                                             stroke-linecap="round" stroke-linejoin="round">
@@ -625,11 +672,11 @@
                             </div>
 
                             <div class="hist-shortcuts">
-                                <button type="button" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem;"
+                                <button type="button" class="btn-secondary btn-compact"
                                     onclick="RadioCtrl.setHistDateShortcut('today')">Hoje</button>
-                                <button type="button" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem;"
+                                <button type="button" class="btn-secondary btn-compact"
                                     onclick="RadioCtrl.setHistDateShortcut('7days')">Últimos 7 dias</button>
-                                <button type="button" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem;"
+                                <button type="button" class="btn-secondary btn-compact"
                                     onclick="RadioCtrl.setHistDateShortcut('clear')">Limpar Filtros</button>
                             </div>
                         </div>
@@ -685,21 +732,21 @@
                         </div>
                         <h2>Acesso Administrativo</h2>
                         <p>Digite a senha de administrador para gerenciar rádios, baterias e colaboradores.</p>
-                        <div class="form-group" style="text-align:left;margin-bottom:14px;">
+                        <div class="form-group auth-field-group">
                             <label class="form-label" for="inputAuthGateSenha">Senha de Administrador</label>
                             <div class="input-box">
                                 <input type="password" id="inputAuthGateSenha" placeholder="Digite a senha..."
                                     onkeydown="if(event.key==='Enter') RadioCtrl.authenticateAdmin('cadastro')" />
                             </div>
                         </div>
-                        <button type="button" class="btn-primary" style="width:100%;"
+                        <button type="button" class="btn-primary w-full"
                             onclick="RadioCtrl.authenticateAdmin('cadastro')">Desbloquear Acesso</button>
                         <div class="feedback-banner" id="feedbackAuthGate"></div>
                     </div>
                 </div>
 
                 <!-- Conteúdo Autenticado -->
-                <div id="cadastroContent" style="display:none;">
+                <div id="cadastroContent" class="is-hidden">
                     <header class="page-header">
                         <div>
                             <h1 class="page-title">Gerenciamento de Cadastro</h1>
@@ -744,15 +791,16 @@
                                 <div class="inline-form-grid">
                                     <div class="form-group">
                                         <label class="form-label" for="radioId">ID do Rádio</label>
-                                        <input type="text" id="radioId" class="modern-input-plain mono-input"
-                                            placeholder="Ex: RAD-013" />
+                                        <input type="text" id="radioId"
+                                            class="modern-input-plain mono-input uppercase-input"
+                                            placeholder="Ex: MOTG2-01" />
                                     </div>
                                     <div class="form-group">
                                         <label class="form-label" for="radioModelo">Modelo</label>
-                                        <input type="text" id="radioModelo" class="modern-input-plain"
-                                            placeholder="Ex: Motorola DEP450" />
+                                        <input type="text" id="radioModelo" class="modern-input-plain uppercase-input"
+                                            placeholder="Ex: Motorola" />
                                     </div>
-                                    <button type="button" class="btn-primary" style="height:40px;"
+                                    <button type="button" class="btn-primary h-40"
                                         onclick="RadioCtrl.cadastrarRadio()">Cadastrar Rádio</button>
                                 </div>
                             </div>
@@ -773,13 +821,13 @@
                                 </div>
                             </div>
                             <div class="table-wrapper">
-                                <table class="data-table">
+                                <table class="data-table table-cadastro-equip">
                                     <thead>
                                         <tr>
                                             <th>ID</th>
                                             <th>Modelo</th>
                                             <th>Status Atual</th>
-                                            <th>Ações</th>
+                                            <th aria-label="Ações"></th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbodyRadiosCadastro"></tbody>
@@ -799,15 +847,16 @@
                                 <div class="inline-form-grid">
                                     <div class="form-group">
                                         <label class="form-label" for="bateriaId">ID da Bateria</label>
-                                        <input type="text" id="bateriaId" class="modern-input-plain mono-input"
-                                            placeholder="Ex: BAT-001" />
+                                        <input type="text" id="bateriaId"
+                                            class="modern-input-plain mono-input uppercase-input"
+                                            placeholder="Ex: BATG2-01" />
                                     </div>
                                     <div class="form-group">
-                                        <label class="form-label" for="bateriaModelo">Modelo / Capacidade</label>
-                                        <input type="text" id="bateriaModelo" class="modern-input-plain"
-                                            placeholder="Ex: Li-Ion 2250mAh Motorola" />
+                                        <label class="form-label" for="bateriaModelo">Modelo</label>
+                                        <input type="text" id="bateriaModelo" class="modern-input-plain uppercase-input"
+                                            placeholder="Ex: Motorola" />
                                     </div>
-                                    <button type="button" class="btn-primary" style="height:40px;"
+                                    <button type="button" class="btn-primary h-40"
                                         onclick="RadioCtrl.cadastrarBateria()">Cadastrar Bateria</button>
                                 </div>
                             </div>
@@ -828,13 +877,13 @@
                                 </div>
                             </div>
                             <div class="table-wrapper">
-                                <table class="data-table">
+                                <table class="data-table table-cadastro-equip">
                                     <thead>
                                         <tr>
                                             <th>ID</th>
-                                            <th>Modelo / Capacidade</th>
+                                            <th>Modelo</th>
                                             <th>Status Atual</th>
-                                            <th>Ações</th>
+                                            <th aria-label="Ações"></th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbodyBateriasCadastro"></tbody>
@@ -853,16 +902,16 @@
                             <div class="card-body">
                                 <div class="inline-form-grid">
                                     <div class="form-group">
-                                        <label class="form-label" for="colabNome">Nome Completo</label>
-                                        <input type="text" id="colabNome" class="modern-input-plain"
-                                            placeholder="Ex: Ana Paula Ferreira" />
+                                        <label class="form-label" for="colabNome">Nome</label>
+                                        <input type="text" id="colabNome" class="modern-input-plain uppercase-input"
+                                            placeholder="Ex: Ana F." />
                                     </div>
                                     <div class="form-group">
-                                        <label class="form-label" for="colabSetor">Função / Setor</label>
-                                        <input type="text" id="colabSetor" class="modern-input-plain"
-                                            placeholder="Ex: Operação Ferroviária" />
+                                        <label class="form-label" for="colabSetor">Função</label>
+                                        <input type="text" id="colabSetor" class="modern-input-plain uppercase-input"
+                                            placeholder="Ex: Maquinista, TO, OOF" />
                                     </div>
-                                    <button type="button" class="btn-primary" style="height:40px;"
+                                    <button type="button" class="btn-primary h-40"
                                         onclick="RadioCtrl.cadastrarColaborador()">Cadastrar Colaborador</button>
                                 </div>
                             </div>
@@ -883,12 +932,12 @@
                                 </div>
                             </div>
                             <div class="table-wrapper">
-                                <table class="data-table">
+                                <table class="data-table table-cadastro-colab">
                                     <thead>
                                         <tr>
                                             <th>Nome</th>
                                             <th>Função</th>
-                                            <th>Ações</th>
+                                            <th aria-label="Ações"></th>
                                         </tr>
                                     </thead>
                                     <tbody id="tbodyColabs"></tbody>
@@ -902,7 +951,7 @@
 
             <!-- Rodapé -->
             <footer class="app-footer">
-                2026 - Marlon Fernandes &amp; Larissa Teixeira — Sistema Inteligente de Gestão de Rádios
+                2027 - Marlon Fernandes &amp; Larissa Teixeira — Sistema Inteligente de Gestão de Rádios
             </footer>
         </main>
     </div>
@@ -921,8 +970,7 @@
             <span>Dashboard</span>
         </button>
 
-        <button type="button" class="bottom-nav-item" data-nav="historico"
-            onclick="RadioCtrl.showScreen('historico')">
+        <button type="button" class="bottom-nav-item" data-nav="historico" onclick="RadioCtrl.showScreen('historico')">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="10" />
@@ -931,8 +979,7 @@
             <span>Histórico 🔒</span>
         </button>
 
-        <button type="button" class="bottom-nav-item" data-nav="cadastro"
-            onclick="RadioCtrl.showScreen('cadastro')">
+        <button type="button" class="bottom-nav-item" data-nav="cadastro" onclick="RadioCtrl.showScreen('cadastro')">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none"
                 stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
@@ -954,7 +1001,7 @@
             </div>
             <div class="modal-body">
                 <p class="modal-desc" id="modalManutDesc"></p>
-                <div class="form-group">
+                <div class="form-group" id="groupSenhaManutencao">
                     <label class="form-label" for="inputSenhaManutencao">Senha de Administrador *</label>
                     <input type="password" id="inputSenhaManutencao" class="modern-input-plain"
                         placeholder="Digite a senha..." />
@@ -968,7 +1015,8 @@
                             <option value="Áudio picotado, chiado ou mudo">Áudio picotado, chiado ou mudo</option>
                             <option value="Potenciômetro de volume falhando">Potenciômetro de volume falhando</option>
                             <option value="Perda brusca de alcance">Perda brusca de alcance</option>
-                            <option value="Rádio recebe, mas não transmite (ou vice-versa)">Rádio recebe, mas não transmite (ou vice-versa)</option>
+                            <option value="Rádio recebe, mas não transmite (ou vice-versa)">Rádio recebe, mas não
+                                transmite (ou vice-versa)</option>
                             <option value="Interferência e ruído constante">Interferência e ruído constante</option>
                         </optgroup>
                         <optgroup label="Antena &amp; Conectores">
@@ -989,16 +1037,22 @@
                             <option value="Superaquecimento">Superaquecimento</option>
                         </optgroup>
                         <optgroup label="Display">
-                            <option value="Cristal líquido vazado (mancha preta)">Cristal líquido vazado (mancha preta)</option>
-                            <option value="Display apagado ou falhando dígitos">Display apagado ou falhando dígitos</option>
+                            <option value="Cristal líquido vazado (mancha preta)">Cristal líquido vazado (mancha preta)
+                            </option>
+                            <option value="Display apagado ou falhando dígitos">Display apagado ou falhando dígitos
+                            </option>
                             <option value="Lente externa riscada ou trincada">Lente externa riscada ou trincada</option>
                             <option value="Backlight (luz de fundo) queimado">Backlight (luz de fundo) queimado</option>
                         </optgroup>
                         <optgroup label="Carcaça &amp; Acabamento">
-                            <option value="Trincas parafusos espanados/faltando/soltando">Trincas parafusos espanados/faltando/soltando</option>
-                            <option value="Tampa lateral de acessórios arrancada">Tampa lateral de acessórios arrancada</option>
-                            <option value="Botões de volume e canal quebrados ou perdidos">Botões de volume e canal quebrados ou perdidos</option>
-                            <option value="Borracha do PTT e teclas laterais faltando">Borracha do PTT e teclas laterais faltando</option>
+                            <option value="Trincas parafusos espanados/faltando/soltando">Trincas parafusos
+                                espanados/faltando/soltando</option>
+                            <option value="Tampa lateral de acessórios arrancada">Tampa lateral de acessórios arrancada
+                            </option>
+                            <option value="Botões de volume e canal quebrados ou perdidos">Botões de volume e canal
+                                quebrados ou perdidos</option>
+                            <option value="Borracha do PTT e teclas laterais faltando">Borracha do PTT e teclas laterais
+                                faltando</option>
                         </optgroup>
                     </select>
                 </div>
@@ -1029,16 +1083,16 @@
             <div class="modal-body">
                 <div class="form-group">
                     <label class="form-label" id="editField1Label" for="editField1">Campo 1</label>
-                    <input type="text" id="editField1" class="modern-input-plain" />
+                    <input type="text" id="editField1" class="modern-input-plain uppercase-input" />
                 </div>
                 <div class="form-group">
                     <label class="form-label" id="editField2Label" for="editField2">Campo 2</label>
-                    <input type="text" id="editField2" class="modern-input-plain"
-                        onkeydown="if(event.key==='Enter') RadioCtrl.saveEdit()" />
+                    <input type="text" id="editField2" class="modern-input-plain uppercase-input" />
                 </div>
             </div>
             <div class="modal-footer">
-                <button type="button" class="btn-secondary" onclick="RadioCtrl.closeModal('modalEdit')">Cancelar</button>
+                <button type="button" class="btn-secondary"
+                    onclick="RadioCtrl.closeModal('modalEdit')">Cancelar</button>
                 <button type="button" class="btn-primary" onclick="RadioCtrl.saveEdit()">Salvar Alterações</button>
             </div>
         </div>
@@ -1059,6 +1113,32 @@
                 <button type="button" class="btn-secondary"
                     onclick="RadioCtrl.closeModal('modalConfirmDelete')">Cancelar</button>
                 <button type="button" class="btn-danger" onclick="RadioCtrl.confirmDelete()">Excluir</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal: Confirmar Devolução por Terceiro -->
+    <div class="modal-overlay" id="modalTerceiroDevolucao" role="dialog" aria-modal="true">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3>Confirmar Devolução por Terceiro</h3>
+                <button type="button" class="modal-close"
+                    onclick="RadioCtrl.closeModal('modalTerceiroDevolucao')">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="terceiro-resumo-box" id="terceiroResumoBox"></div>
+                <div class="form-group">
+                    <label class="form-label" for="inputObsTerceiro">Motivo / Observação Obrigatória *</label>
+                    <input type="text" id="inputObsTerceiro" class="modern-input-plain uppercase-input"
+                        placeholder="Ex: ENTREGUE NO POSTO PELO COLEGA DE TURNO" />
+                </div>
+                <div class="feedback-banner" id="feedbackTerceiro"></div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn-secondary"
+                    onclick="RadioCtrl.closeModal('modalTerceiroDevolucao')">Cancelar</button>
+                <button type="button" class="btn-primary" id="btnConfirmarTerceiro"
+                    onclick="RadioCtrl.confirmTerceiroDevolucao()">Confirmar Devolução</button>
             </div>
         </div>
     </div>
