@@ -7,18 +7,21 @@
 (function (global) {
     'use strict';
 
-    const ADMIN_PASSWORD = '@Ferrovias';
-    const INACTIVITY_TIMEOUT_MS = 2 * 60 * 1000; // 2 minutos
+    const INACTIVITY_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutos
     const PAGE_SIZE = 15;
 
     const API = global.RadioCtrlAPI;
     const UI = global.RadioCtrlUI;
 
     let inactivityTimer = null;
+    let lastActivityTick = 0;
+    let equipAcIndex = -1;
+    let isSubmittingMov = false;
 
     const state = {
         currentScreen: 'dashboard',
         adminAuthorized: false,
+        adminPassInMemory: null,
         radios: [],
         baterias: [],
         colaboradores: [],
@@ -36,9 +39,10 @@
         histDataInicio: '',
         histDataFim: '',
         histPage: 1,
-        pendingManut: null,     // { id, categoria, novoStatus }
+        pendingManut: null,     // { equipId, novoStatus, categoria }
         pendingEdit: null,      // { type: 'radio'|'bateria'|'colab', originalKey }
-        pendingDelete: null     // { type: 'radio'|'bateria'|'colab', key, label }
+        pendingDelete: null,    // { type: 'radio'|'bateria'|'colab', key, label }
+        pendingTerceiro: null   // { equipId, colaborador, categoria, retiradoPor }
     };
 
     // ============================================================
@@ -48,8 +52,8 @@
         UI.initTheme();
         UI.initSidebar();
         UI.startClock();
-        API.onSyncChange(updateConnectionBadge);
-        updateConnectionBadge(API.getSyncState());
+        API.onSyncChange(UI.updateConnectionStatus);
+        UI.updateConnectionStatus(API.getSyncState());
         bindEvents();
         loadDashboardData(true);
     });
@@ -60,10 +64,42 @@
         const inputObs = document.getElementById('inputObservacao');
 
         if (inputRadio) {
-            inputRadio.addEventListener('input', handleEquipPreview);
+            inputRadio.addEventListener('input', () => {
+                handleEquipPreview();
+                renderEquipAutocomplete(inputRadio.value);
+            });
+            inputRadio.addEventListener('focus', () => renderEquipAutocomplete(inputRadio.value));
             inputRadio.addEventListener('keydown', (e) => {
+                const dropdown = document.getElementById('equipAutocomplete');
+                const items = dropdown ? Array.from(dropdown.querySelectorAll('.autocomplete-item')) : [];
+                const isOpen = dropdown && dropdown.classList.contains('open') && items.length > 0;
+
+                if (e.key === 'ArrowDown' && isOpen) {
+                    e.preventDefault();
+                    equipAcIndex = (equipAcIndex + 1) % items.length;
+                    updateEquipAcHighlight(items);
+                    return;
+                }
+                if (e.key === 'ArrowUp' && isOpen) {
+                    e.preventDefault();
+                    equipAcIndex = equipAcIndex <= 0 ? items.length - 1 : equipAcIndex - 1;
+                    updateEquipAcHighlight(items);
+                    return;
+                }
+                if (e.key === 'Escape') {
+                    hideEquipAutocomplete();
+                    return;
+                }
                 if (e.key === 'Enter') {
                     e.preventDefault();
+                    if (isOpen && equipAcIndex >= 0 && items[equipAcIndex]) {
+                        const selectedId = items[equipAcIndex].getAttribute('data-equip-id');
+                        if (selectedId) {
+                            selectEquipment(selectedId);
+                            return;
+                        }
+                    }
+                    hideEquipAutocomplete();
                     if (inputColab && !inputColab.value.trim()) {
                         inputColab.focus();
                     } else {
@@ -74,7 +110,10 @@
         }
 
         if (inputColab) {
-            inputColab.addEventListener('input', () => renderColabAutocomplete(inputColab.value));
+            inputColab.addEventListener('input', () => {
+                renderColabAutocomplete(inputColab.value);
+                handleEquipPreview();
+            });
             inputColab.addEventListener('focus', () => renderColabAutocomplete(inputColab.value));
             inputColab.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter') {
@@ -98,6 +137,7 @@
 
         document.addEventListener('click', (e) => {
             if (!e.target.closest('.autocomplete-wrapper')) {
+                hideEquipAutocomplete();
                 hideColabAutocomplete();
             }
         });
@@ -112,15 +152,51 @@
         ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll', 'click'].forEach(evt => {
             document.addEventListener(evt, handleUserActivity, { passive: true });
         });
+
+        // Força maiúsculas em tempo real nos campos de bipagem, cadastro e edição
+        ['inputRadio', 'inputObservacao', 'inputObsTerceiro', 'radioId', 'radioModelo', 'bateriaId', 'bateriaModelo', 'colabNome', 'colabSetor', 'editField1', 'editField2'].forEach(id => {
+            const el = document.getElementById(id);
+            if (!el) return;
+            el.addEventListener('input', () => {
+                const start = el.selectionStart;
+                const end = el.selectionEnd;
+                const upper = el.value.toUpperCase();
+                if (el.value !== upper) {
+                    el.value = upper;
+                    if (typeof start === 'number' && typeof end === 'number') {
+                        el.setSelectionRange(start, end);
+                    }
+                }
+            });
+        });
+
+        // Envio com tecla Enter nos formulários de cadastro e modais de edição
+        const enterBindings = [
+            { ids: ['radioId', 'radioModelo'], btnSel: '#tab-radios .btn-primary', action: cadastrarRadio },
+            { ids: ['bateriaId', 'bateriaModelo'], btnSel: '#tab-baterias .btn-primary', action: cadastrarBateria },
+            { ids: ['colabNome', 'colabSetor'], btnSel: '#tab-colabs .btn-primary', action: cadastrarColaborador },
+            { ids: ['editField1', 'editField2'], btnSel: '#modalEdit .modal-footer .btn-primary', action: saveEdit },
+            { ids: ['inputObsTerceiro'], btnSel: '#btnConfirmarTerceiro', action: confirmTerceiroDevolucao }
+        ];
+        enterBindings.forEach(({ ids, btnSel, action }) => {
+            ids.forEach(id => {
+                const el = document.getElementById(id);
+                if (!el) return;
+                el.addEventListener('keydown', (e) => {
+                    if (e.key !== 'Enter') return;
+                    e.preventDefault();
+                    const btn = document.querySelector(btnSel);
+                    if (btn && btn.disabled) return;
+                    action();
+                });
+            });
+        });
     }
 
     // ============================================================
-    //  NAVEGAÇÃO SPA & BLOQUEIO IMEDIATO
+    //  NAVEGAÇÃO SPA (SESSÃO COMPARTILHADA EM MEMÓRIA)
     // ============================================================
     function showScreen(screenName) {
-        // Sempre reseta a autenticação ao sair ou alternar entre abas restritas
-        revokeAdminSession();
-
         state.currentScreen = screenName;
 
         document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -142,31 +218,6 @@
         } else if (screenName === 'cadastro') {
             renderAuthGate('cadastro');
         }
-    }
-
-    // ============================================================
-    //  CONEXÃO / SINCRONIZAÇÃO API
-    // ============================================================
-    function updateConnectionBadge(syncState) {
-        const dot = document.getElementById('connDot');
-        const text = document.getElementById('connText');
-        const mobileBadge = document.getElementById('mobileConnBadge');
-
-        const st = syncState?.status || 'syncing';
-        let label = 'Sincronizando...';
-        let shortLabel = 'Sync';
-
-        if (st === 'online') {
-            label = 'API Conectada';
-            shortLabel = 'Online';
-        } else if (st === 'error') {
-            label = 'Erro de Conexão';
-            shortLabel = 'Offline';
-        }
-
-        if (dot) dot.className = `conn-dot ${st}`;
-        if (text) text.textContent = label;
-        if (mobileBadge) mobileBadge.textContent = shortLabel;
     }
 
     // ============================================================
@@ -214,7 +265,7 @@
             renderDashboardTable();
             handleEquipPreview();
 
-            if (focusEquip && window.innerWidth >= 768) {
+            if (focusEquip && window.innerWidth >= 768 && !document.querySelector('.modal-overlay.open')) {
                 document.getElementById('inputRadio')?.focus();
             }
         } catch (err) {
@@ -253,9 +304,9 @@
         UI.animateCounter(document.getElementById('kpiBatEmUso'), bUso);
         UI.animateCounter(document.getElementById('kpiBatManutencao'), bManut);
 
-        setPctText('pctBatDisponivel', pct(bDisp, bTotal));
-        setPctText('pctBatEmUso', pct(bUso, bTotal));
-        setPctText('pctBatManutencao', pct(bManut, bTotal));
+        setProgress('barBatDisponivel', 'pctBatDisponivel', pct(bDisp, bTotal));
+        setProgress('barBatEmUso', 'pctBatEmUso', pct(bUso, bTotal));
+        setProgress('barBatManutencao', 'pctBatManutencao', pct(bManut, bTotal));
     }
 
     function setProgress(barId, pctId, value) {
@@ -312,7 +363,14 @@
         const mobileList = document.getElementById('mobileRadiosList');
         const countEl = document.getElementById('dashTableCount');
 
-        const all = getAllEquipments();
+        const all = getAllEquipments()
+            .map((item, idx) => ({ ...item, _orderIdx: idx }))
+            .sort((a, b) => {
+                const timeB = b.ultimaAtualizacao ? (new Date(b.ultimaAtualizacao).getTime() || 0) : 0;
+                const timeA = a.ultimaAtualizacao ? (new Date(a.ultimaAtualizacao).getTime() || 0) : 0;
+                if (timeB !== timeA) return timeB - timeA;
+                return a._orderIdx - b._orderIdx;
+            });
         const filtered = all.filter(item => {
             if (state.dashFilterCategory !== 'TODOS' && item.categoria !== state.dashFilterCategory) return false;
             const st = UI.normalizeStatus(item.status);
@@ -368,7 +426,7 @@
                 return `
                     <article class="mobile-item-card">
                         <div class="mobile-card-top">
-                            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                            <div class="mobile-card-title-row">
                                 <span class="mono-id">${UI.escHtml(item.id)}</span>
                                 ${catBadge}
                                 <span class="mobile-model">${UI.escHtml(item.modelo)}</span>
@@ -394,10 +452,7 @@
             return `<button class="btn-action btn-action-success" onclick="RadioCtrl.openManutModal('${safeId}', 'Disponivel', '${cat}')">Liberar</button>`;
         }
         if (st === 'em uso') {
-            return `
-                <button class="btn-action btn-action-primary" onclick="RadioCtrl.quickReturn('${safeId}')" title="Preencher devolução rápida">Devolver</button>
-                <span class="btn-action-locked" title="Devolva o item antes de enviar para manutenção">Em uso</span>
-            `;
+            return `<button class="btn-action btn-action-primary" onclick="RadioCtrl.quickReturn('${safeId}')" title="Preencher devolução rápida">Devolver</button>`;
         }
         return `<button class="btn-action btn-action-warning" onclick="RadioCtrl.openManutModal('${safeId}', 'Manutencao', '${cat}')">Manutenção</button>`;
     }
@@ -407,11 +462,15 @@
         if (!equip) return;
         const inputRadio = document.getElementById('inputRadio');
         const inputColab = document.getElementById('inputColaborador');
-        if (inputRadio) inputRadio.value = equip.id;
-        if (inputColab && equip.colaboradorAtual) inputColab.value = equip.colaboradorAtual;
+        if (inputRadio) inputRadio.value = String(equip.id || '').toUpperCase();
+        if (inputColab) inputColab.value = '';
+        hideEquipAutocomplete();
         handleEquipPreview();
         window.scrollTo({ top: 0, behavior: 'smooth' });
-        document.getElementById('inputObservacao')?.focus();
+        if (inputColab) {
+            inputColab.focus();
+            renderColabAutocomplete('');
+        }
     }
 
     // ============================================================
@@ -452,19 +511,100 @@
             btn.className = 'btn-primary btn-bipar mode-retirada';
             btnLabel.textContent = 'Confirmar Retirada';
         } else if (st === 'em uso') {
-            hint.innerHTML = `${catLabel} em uso por <strong>${UI.escHtml(equip.colaboradorAtual || '—')}</strong> · Ação: <strong>Devolução</strong>`;
-            hint.className = 'step-hint hint-info';
+            const colabAtual = (equip.colaboradorAtual || '').trim();
+            const colabEfetivo = (inputColab?.value || '').trim();
+            const isDivergente = Boolean(colabAtual && colabEfetivo && colabAtual.toLowerCase() !== colabEfetivo.toLowerCase());
+
+            if (isDivergente) {
+                hint.innerHTML = `Divergência na devolução: retirado por <strong>${UI.escHtml(colabAtual)}</strong> e devolvido por <strong>${UI.escHtml(colabEfetivo)}</strong>.`;
+                hint.className = 'step-hint hint-warning';
+            } else {
+                hint.innerHTML = `${catLabel} em uso por <strong>${UI.escHtml(colabAtual || '—')}</strong> · Ação: <strong>Devolução</strong>`;
+                hint.className = 'step-hint hint-info';
+            }
             btn.className = 'btn-primary btn-bipar mode-devolucao';
             btnLabel.textContent = 'Confirmar Devolução';
-            if (inputColab && !inputColab.value.trim() && equip.colaboradorAtual) {
-                inputColab.value = equip.colaboradorAtual;
-            }
         } else {
             hint.innerHTML = `${catLabel} em Manutenção — libere antes de movimentar`;
             hint.className = 'step-hint hint-error';
             btn.className = 'btn-primary btn-bipar';
             btnLabel.textContent = 'Item em Manutenção';
         }
+    }
+
+    function renderEquipAutocomplete(query) {
+        const list = document.getElementById('equipAutocomplete');
+        if (!list) return;
+
+        const q = (query || '').trim().toLowerCase();
+        const all = getAllEquipments()
+            .map((item, idx) => ({ ...item, _orderIdx: idx }))
+            .sort((a, b) => {
+                const timeB = b.ultimaAtualizacao ? (new Date(b.ultimaAtualizacao).getTime() || 0) : 0;
+                const timeA = a.ultimaAtualizacao ? (new Date(a.ultimaAtualizacao).getTime() || 0) : 0;
+                if (timeB !== timeA) return timeB - timeA;
+                return a._orderIdx - b._orderIdx;
+            });
+        const matches = all
+            .filter(item => {
+                if (!q) return true;
+                const stMeta = UI.getStatusMeta(UI.normalizeStatus(item.status));
+                const catLabel = getCategoryLabel(item.categoria);
+                return `${item.id} ${item.modelo} ${catLabel} ${stMeta.label}`.toLowerCase().includes(q);
+            })
+            .slice(0, 8);
+
+        equipAcIndex = -1;
+
+        if (matches.length === 0) {
+            list.classList.remove('open');
+            return;
+        }
+
+        list.innerHTML = matches.map(item => {
+            const st = UI.normalizeStatus(item.status);
+            const meta = UI.getStatusMeta(st);
+            const catLabel = getCategoryLabel(item.categoria);
+            const upperId = UI.escHtml(String(item.id || '').toUpperCase());
+            return `
+                <button type="button" class="autocomplete-item" data-equip-id="${upperId}"
+                    onclick="RadioCtrl.selectEquipment('${upperId}')">
+                    <span class="ac-name ac-equip-id">${upperId}</span>
+                    <span class="ac-meta">
+                        <span class="ac-role">${catLabel} · ${UI.escHtml(item.modelo)}</span>
+                        <span class="status-badge ${meta.cls}">${meta.label}</span>
+                    </span>
+                </button>
+            `;
+        }).join('');
+        list.classList.add('open');
+    }
+
+    function updateEquipAcHighlight(items) {
+        items.forEach((el, idx) => {
+            const active = idx === equipAcIndex;
+            el.classList.toggle('is-selected', active);
+            if (active) el.scrollIntoView({ block: 'nearest' });
+        });
+    }
+
+    function selectEquipment(equipId) {
+        const input = document.getElementById('inputRadio');
+        const inputColab = document.getElementById('inputColaborador');
+        if (input) input.value = String(equipId || '').toUpperCase();
+        hideEquipAutocomplete();
+        handleEquipPreview();
+
+        if (inputColab && !inputColab.value.trim()) {
+            inputColab.focus();
+        } else {
+            document.getElementById('inputObservacao')?.focus();
+        }
+    }
+
+    function hideEquipAutocomplete() {
+        equipAcIndex = -1;
+        document.getElementById('equipAutocomplete')?.classList.remove('open');
     }
 
     function renderColabAutocomplete(query) {
@@ -494,6 +634,7 @@
         const input = document.getElementById('inputColaborador');
         if (input) input.value = nome;
         hideColabAutocomplete();
+        handleEquipPreview();
         document.getElementById('inputObservacao')?.focus();
     }
 
@@ -502,6 +643,8 @@
     }
 
     async function registrarMovimentacao() {
+        if (isSubmittingMov) return;
+
         const radioInput = document.getElementById('inputRadio');
         const colabInput = document.getElementById('inputColaborador');
         const obsInput = document.getElementById('inputObservacao');
@@ -509,11 +652,15 @@
         const btn = document.getElementById('btnRegistrar');
         const btnLabel = document.getElementById('btnRegistrarLabel');
 
-        const equipId = (radioInput?.value || '').trim();
+        if (btn && btn.disabled) return;
+
+        const equipId = (radioInput?.value || '').trim().toUpperCase();
         const colaborador = (colabInput?.value || '').trim();
-        const observacao = (obsInput?.value || '').trim();
+        const observacao = (obsInput?.value || '').trim().toUpperCase();
 
         UI.clearBannerFeedback(feedbackEl);
+        hideEquipAutocomplete();
+        hideColabAutocomplete();
 
         if (!equipId || !colaborador) {
             UI.playBeep('error');
@@ -525,6 +672,85 @@
 
         const equip = findEquipmentById(equipId);
         const categoria = equip ? equip.categoria : (equipId.toUpperCase().startsWith('BAT') ? 'BATERIA' : 'RADIO');
+
+        // Detecta devolução por colaborador diferente do responsável atual
+        if (equip && UI.normalizeStatus(equip.status) === 'em uso') {
+            const retiradoPor = (equip.colaboradorAtual || '').trim();
+            if (retiradoPor && retiradoPor.toLowerCase() !== colaborador.toLowerCase()) {
+                openTerceiroModal({
+                    equipId: equip.id,
+                    colaborador,
+                    categoria,
+                    retiradoPor,
+                    observacaoInicial: observacao
+                });
+                return;
+            }
+        }
+
+        await executarMovimentacao({ equipId, colaborador, observacao, categoria });
+    }
+
+    function openTerceiroModal({ equipId, colaborador, categoria, retiradoPor, observacaoInicial }) {
+        state.pendingTerceiro = { equipId, colaborador, categoria, retiradoPor };
+        const box = document.getElementById('terceiroResumoBox');
+        const obsInput = document.getElementById('inputObsTerceiro');
+        const fb = document.getElementById('feedbackTerceiro');
+
+        if (box) {
+            box.innerHTML = `Divergência detectada no equipamento <strong>${UI.escHtml(equipId)}</strong>.<br>Retirado por: <strong>${UI.escHtml(retiradoPor)}</strong><br>Devolvido por: <strong>${UI.escHtml(colaborador)}</strong>`;
+        }
+        if (obsInput) obsInput.value = (observacaoInicial || '').toUpperCase();
+        if (fb) UI.clearBannerFeedback(fb);
+
+        UI.openModal('modalTerceiroDevolucao');
+        setTimeout(() => obsInput?.focus(), 80);
+    }
+
+    async function confirmTerceiroDevolucao() {
+        if (isSubmittingMov) return;
+        const btn = document.getElementById('btnConfirmarTerceiro');
+        if (btn && btn.disabled) return;
+
+        const obsInput = document.getElementById('inputObsTerceiro');
+        const fb = document.getElementById('feedbackTerceiro');
+        const obs = (obsInput?.value || '').trim().toUpperCase();
+
+        UI.clearBannerFeedback(fb);
+        if (!obs) {
+            UI.playBeep('error');
+            UI.showBannerFeedback(fb, 'Informe o motivo / observação obrigatória para devolução por terceiro.', 'error');
+            obsInput?.focus();
+            return;
+        }
+
+        const pending = state.pendingTerceiro;
+        if (!pending) return;
+
+        await withButtonLoading(btn, 'Confirmando...', async () => {
+            const ok = await executarMovimentacao({
+                equipId: pending.equipId,
+                colaborador: pending.colaborador,
+                observacao: obs,
+                categoria: pending.categoria
+            });
+            if (ok) {
+                state.pendingTerceiro = null;
+                UI.closeModal('modalTerceiroDevolucao');
+            }
+        });
+    }
+
+    async function executarMovimentacao({ equipId, colaborador, observacao, categoria }) {
+        if (isSubmittingMov) return false;
+        isSubmittingMov = true;
+
+        const radioInput = document.getElementById('inputRadio');
+        const colabInput = document.getElementById('inputColaborador');
+        const obsInput = document.getElementById('inputObservacao');
+        const feedbackEl = document.getElementById('feedbackBipar');
+        const btn = document.getElementById('btnRegistrar');
+        const btnLabel = document.getElementById('btnRegistrarLabel');
 
         btn.disabled = true;
         btnLabel.textContent = 'Processando...';
@@ -557,16 +783,20 @@
                 if (obsInput) obsInput.value = '';
                 handleEquipPreview();
                 await loadDashboardData(true);
+                return true;
             } else {
                 const errMsg = res?.message || 'Não foi possível registrar a movimentação.';
                 UI.playBeep('error');
                 UI.showBannerFeedback(feedbackEl, errMsg, 'error');
                 UI.showToast(errMsg, 'error');
+                return false;
             }
         } catch (err) {
             UI.playBeep('error');
             UI.showBannerFeedback(feedbackEl, `Erro de conexão: ${err.message}`, 'error');
+            return false;
         } finally {
+            isSubmittingMov = false;
             btn.disabled = false;
             handleEquipPreview();
         }
@@ -588,6 +818,7 @@
 
         const title = document.getElementById('modalManutTitulo');
         const desc = document.getElementById('modalManutDesc');
+        const groupSenha = document.getElementById('groupSenhaManutencao');
         const senha = document.getElementById('inputSenhaManutencao');
         const selectMotivo = document.getElementById('selectMotivoManutencao');
         const groupMotivo = document.getElementById('groupSelectMotivo');
@@ -595,6 +826,7 @@
         const fb = document.getElementById('feedbackManut');
 
         const isSendingToManut = novoStatus === 'Manutencao';
+        const isAuth = isAdminAuthenticated();
 
         if (title) {
             title.textContent = isSendingToManut
@@ -602,10 +834,17 @@
                 : `Liberar ${equipId} da Manutenção`;
         }
         if (desc) {
-            desc.textContent = isSendingToManut
-                ? 'Informe a senha de administrador e selecione o defeito técnico identificado.'
-                : 'Informe a senha de administrador para liberar o equipamento como disponível.';
+            if (isAuth) {
+                desc.textContent = isSendingToManut
+                    ? 'Selecione o defeito técnico identificado para enviar o equipamento à manutenção.'
+                    : 'Confirme a liberação do equipamento para deixá-lo disponível novamente.';
+            } else {
+                desc.textContent = isSendingToManut
+                    ? 'Informe a senha de administrador e selecione o defeito técnico identificado.'
+                    : 'Informe a senha de administrador para liberar o equipamento como disponível.';
+            }
         }
+        if (groupSenha) groupSenha.style.display = isAuth ? 'none' : 'flex';
         if (groupMotivo) groupMotivo.style.display = isSendingToManut ? 'flex' : 'none';
         if (senha) senha.value = '';
         if (selectMotivo) selectMotivo.value = '';
@@ -613,20 +852,24 @@
         if (fb) UI.clearBannerFeedback(fb);
 
         UI.openModal('modalManutencao');
-        setTimeout(() => senha?.focus(), 80);
+        setTimeout(() => (isAuth ? (isSendingToManut ? selectMotivo : detalhes) : senha)?.focus(), 80);
     }
 
     async function confirmManutencao() {
-        const senha = document.getElementById('inputSenhaManutencao')?.value || '';
+        const isAlreadyAuth = isAdminAuthenticated();
+        const senhaDigitada = document.getElementById('inputSenhaManutencao')?.value || '';
+        const senhaEfetiva = isAlreadyAuth ? state.adminPassInMemory : senhaDigitada;
         const motivoSelect = document.getElementById('selectMotivoManutencao')?.value || '';
         const detalhes = (document.getElementById('inputDetalhesManutencao')?.value || '').trim();
         const fb = document.getElementById('feedbackManut');
+        const btn = document.querySelector('#modalManutencao .modal-footer .btn-primary');
 
         UI.clearBannerFeedback(fb);
 
-        if (senha !== ADMIN_PASSWORD) {
+        if (!isAlreadyAuth && !senhaDigitada) {
             UI.playBeep('error');
-            UI.showBannerFeedback(fb, 'Senha de administrador incorreta.', 'error');
+            UI.showBannerFeedback(fb, 'Informe a senha de administrador.', 'error');
+            document.getElementById('inputSenhaManutencao')?.focus();
             return;
         }
 
@@ -646,7 +889,30 @@
             justificativaFinal = detalhes || 'Equipamento liberado da manutenção';
         }
 
+        const originalBtnText = btn ? btn.textContent : 'Confirmar';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = isAlreadyAuth ? 'Salvando...' : 'Verificando...';
+        }
+
         try {
+            if (!isAlreadyAuth) {
+                const authRes = await API.validarSenha(senhaDigitada);
+                if (!authRes || !authRes.success) {
+                    UI.playBeep('error');
+                    UI.showBannerFeedback(fb, authRes?.message || 'Senha de administrador incorreta.', 'error');
+                    return;
+                }
+                // Libera a sessão compartilhada em memória para todas as áreas protegidas
+                state.adminAuthorized = true;
+                state.adminPassInMemory = senhaDigitada;
+                resetInactivityTimer();
+            } else {
+                resetInactivityTimer();
+            }
+
+            if (btn) btn.textContent = 'Salvando...';
+
             const res = await API.request({
                 method: 'POST',
                 data: {
@@ -654,7 +920,8 @@
                     radioId: equipId,
                     novoStatus,
                     justificativa: justificativaFinal,
-                    categoria
+                    categoria,
+                    senhaAdmin: senhaEfetiva
                 }
             });
 
@@ -664,18 +931,27 @@
                 UI.showToast(`${equipId} atualizado para ${novoStatus === 'Manutencao' ? 'Manutenção' : 'Disponível'}.`, 'success');
                 await loadDashboardData(false);
                 if (state.currentScreen === 'cadastro' && isAdminAuthenticated()) {
-                    await loadCadastroData();
+                    await loadCadastroData({
+                        radios: categoria !== 'BATERIA',
+                        baterias: categoria === 'BATERIA'
+                    });
                 }
             } else {
                 UI.showBannerFeedback(fb, res?.message || 'Erro ao alterar status.', 'error');
             }
         } catch (err) {
-            UI.showBannerFeedback(fb, `Erro: ${err.message}`, 'error');
+            UI.playBeep('error');
+            UI.showBannerFeedback(fb, `Erro de conexão: ${err.message}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = originalBtnText;
+            }
         }
     }
 
     // ============================================================
-    //  AUTENTICAÇÃO SEM PERSISTÊNCIA & AUTO-BLOQUEIO (2 MIN)
+    //  AUTENTICAÇÃO SEM PERSISTÊNCIA & AUTO-BLOQUEIO (15 MIN)
     // ============================================================
     function isAdminAuthenticated() {
         return state.adminAuthorized === true;
@@ -703,6 +979,7 @@
 
     function revokeAdminSession() {
         state.adminAuthorized = false;
+        state.adminPassInMemory = null;
         clearInactivityTimer();
         clearRestrictedDom();
     }
@@ -717,21 +994,25 @@
     function resetInactivityTimer() {
         clearInactivityTimer();
         if (!isAdminAuthenticated()) return;
-        if (state.currentScreen !== 'historico' && state.currentScreen !== 'cadastro') return;
 
         inactivityTimer = setTimeout(() => {
             if (!isAdminAuthenticated()) return;
+            const wasInRestrictedScreen = state.currentScreen === 'historico' || state.currentScreen === 'cadastro';
             document.querySelectorAll('.modal-overlay.open').forEach(m => UI.closeModal(m.id));
             revokeAdminSession();
-            UI.showToast('Sessão administrativa bloqueada por inatividade (2 min).', 'warning');
-            showScreen('dashboard');
+            UI.showToast('Sessão administrativa expirada por inatividade (15 min).', 'warning');
+            if (wasInRestrictedScreen) {
+                showScreen('dashboard');
+            }
         }, INACTIVITY_TIMEOUT_MS);
     }
 
     function handleUserActivity() {
-        if (isAdminAuthenticated() && (state.currentScreen === 'historico' || state.currentScreen === 'cadastro')) {
-            resetInactivityTimer();
-        }
+        if (!isAdminAuthenticated()) return;
+        const now = Date.now();
+        if (now - lastActivityTick < 1000) return;
+        lastActivityTick = now;
+        resetInactivityTimer();
     }
 
     function renderAuthGate(screen) {
@@ -767,24 +1048,54 @@
         }
     }
 
-    function authenticateAdmin(originScreen) {
+    async function authenticateAdmin(originScreen) {
         const isHist = originScreen === 'historico';
         const input = document.getElementById(isHist ? 'inputAuthGateHistSenha' : 'inputAuthGateSenha');
         const fb = document.getElementById(isHist ? 'feedbackAuthGateHist' : 'feedbackAuthGate');
+        const gateId = isHist ? 'historicoAuthGate' : 'cadastroAuthGate';
+        const btn = document.querySelector(`#${gateId} .btn-primary`);
         if (!input) return;
 
-        if (input.value !== ADMIN_PASSWORD) {
+        const senhaDigitada = input.value;
+        UI.clearBannerFeedback(fb);
+
+        if (!senhaDigitada) {
             UI.playBeep('error');
-            UI.showBannerFeedback(fb, 'Senha incorreta. Tente novamente.', 'error');
-            input.select();
+            UI.showBannerFeedback(fb, 'Digite a senha de administrador.', 'error');
+            input.focus();
             return;
         }
 
-        input.value = '';
-        state.adminAuthorized = true;
-        UI.playBeep('success');
-        UI.showToast('Acesso administrativo liberado.', 'success');
-        renderAuthGate(originScreen);
+        const originalText = btn ? btn.textContent : 'Desbloquear Acesso';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Verificando...';
+        }
+
+        try {
+            const res = await API.validarSenha(senhaDigitada);
+            if (!res || !res.success) {
+                UI.playBeep('error');
+                UI.showBannerFeedback(fb, res?.message || 'Senha incorreta. Tente novamente.', 'error');
+                input.select();
+                return;
+            }
+
+            input.value = '';
+            state.adminAuthorized = true;
+            state.adminPassInMemory = senhaDigitada;
+            UI.playBeep('success');
+            UI.showToast('Acesso administrativo liberado.', 'success');
+            renderAuthGate(originScreen);
+        } catch (err) {
+            UI.playBeep('error');
+            UI.showBannerFeedback(fb, `Erro de conexão ao validar senha: ${err.message}`, 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            }
+        }
     }
 
     function lockAdminAccess() {
@@ -806,24 +1117,55 @@
         });
     }
 
-    async function loadCadastroData() {
+    async function withButtonLoading(btn, loadingText, fn) {
+        const originalText = btn ? btn.textContent : '';
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = loadingText;
+        }
         try {
-            const [radiosRes, bateriasRes, colabsRes] = await Promise.all([
-                API.request({ method: 'GET', data: { action: 'getRadios' } }),
-                API.request({ method: 'GET', data: { action: 'getBaterias' } }).catch(() => ({ baterias: [] })),
-                API.request({ method: 'GET', data: { action: 'getColaboradores' } })
-            ]);
-            state.radios = radiosRes?.radios || [];
-            state.baterias = bateriasRes?.baterias || [];
-            state.colaboradores = colabsRes?.colaboradores || [];
+            return await fn();
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = originalText;
+            }
+        }
+    }
 
-            document.getElementById('countRadiosTab').textContent = state.radios.length;
-            document.getElementById('countBateriasTab').textContent = state.baterias.length;
-            document.getElementById('countColabsTab').textContent = state.colaboradores.length;
-
-            renderCadastroRadios();
-            renderCadastroBaterias();
-            renderCadastroColabs();
+    async function loadCadastroData(targets = { radios: true, baterias: true, colabs: true }) {
+        try {
+            const tasks = [];
+            if (targets.radios) {
+                tasks.push(
+                    API.request({ method: 'GET', data: { action: 'getRadios' } }).then(res => {
+                        state.radios = res?.radios || [];
+                        document.getElementById('countRadiosTab').textContent = state.radios.length;
+                        renderCadastroRadios();
+                    })
+                );
+            }
+            if (targets.baterias) {
+                tasks.push(
+                    API.request({ method: 'GET', data: { action: 'getBaterias' } })
+                        .catch(() => ({ baterias: [] }))
+                        .then(res => {
+                            state.baterias = res?.baterias || [];
+                            document.getElementById('countBateriasTab').textContent = state.baterias.length;
+                            renderCadastroBaterias();
+                        })
+                );
+            }
+            if (targets.colabs) {
+                tasks.push(
+                    API.request({ method: 'GET', data: { action: 'getColaboradores' } }).then(res => {
+                        state.colaboradores = res?.colaboradores || [];
+                        document.getElementById('countColabsTab').textContent = state.colaboradores.length;
+                        renderCadastroColabs();
+                    })
+                );
+            }
+            await Promise.all(tasks);
         } catch (err) {
             UI.showToast(`Erro ao carregar cadastros: ${err.message}`, 'error');
         }
@@ -874,9 +1216,11 @@
                         <td>${UI.escHtml(r.modelo)}</td>
                         <td><span class="status-badge ${meta.cls}"><span class="status-dot"></span>${meta.label}</span></td>
                         <td class="actions-cell">
-                            <button class="btn-action btn-action-neutral" onclick="RadioCtrl.${editFnName}('${safeId}')">Editar</button>
-                            ${manutBtn}
-                            <button class="btn-action btn-action-danger" onclick="RadioCtrl.askDelete('${delType}', '${safeId}', '${delLabel} ${safeId}')">Excluir</button>
+                            <div class="actions-group">
+                                <button class="btn-action btn-action-neutral" onclick="RadioCtrl.${editFnName}('${safeId}')">Editar</button>
+                                ${manutBtn}
+                                <button class="btn-action btn-action-danger" onclick="RadioCtrl.askDelete('${delType}', '${safeId}', '${delLabel} ${safeId}')">Excluir</button>
+                            </div>
                         </td>
                     </tr>
                 `;
@@ -952,8 +1296,10 @@
                         <td><strong>${safeNome}</strong></td>
                         <td><span class="muted">${UI.escHtml(c.setor)}</span></td>
                         <td class="actions-cell">
-                            <button class="btn-action btn-action-neutral" onclick="RadioCtrl.openEditColab('${safeNome}')">Editar</button>
-                            <button class="btn-action btn-action-danger" onclick="RadioCtrl.askDelete('colab', '${safeNome}', 'colaborador ${safeNome}')">Excluir</button>
+                            <div class="actions-group">
+                                <button class="btn-action btn-action-neutral" onclick="RadioCtrl.openEditColab('${safeNome}')">Editar</button>
+                                <button class="btn-action btn-action-danger" onclick="RadioCtrl.askDelete('colab', '${safeNome}', 'colaborador ${safeNome}')">Excluir</button>
+                            </div>
                         </td>
                     </tr>
                 `;
@@ -968,7 +1314,7 @@
                         <div class="mobile-card-top">
                             <div>
                                 <strong>${safeNome}</strong>
-                                <div class="muted" style="font-size:0.82rem;">${UI.escHtml(c.setor)}</div>
+                                <div class="text-role-sub">${UI.escHtml(c.setor)}</div>
                             </div>
                         </div>
                         <div class="mobile-card-actions">
@@ -984,67 +1330,82 @@
     async function cadastrarRadio() {
         const idEl = document.getElementById('radioId');
         const modEl = document.getElementById('radioModelo');
-        const id = (idEl?.value || '').trim();
-        const modelo = (modEl?.value || '').trim();
+        const btn = document.querySelector('#tab-radios .btn-primary');
+        if (btn && btn.disabled) return;
+        const id = (idEl?.value || '').trim().toUpperCase();
+        const modelo = (modEl?.value || '').trim().toUpperCase();
         if (!id || !modelo) return UI.showToast('Preencha o ID e o Modelo do rádio.', 'error');
 
-        try {
-            const res = await API.request({ method: 'POST', data: { action: 'cadastrarRadio', id, modelo } });
-            if (res && res.success) {
-                UI.showToast(`Rádio ${id} cadastrado com sucesso!`, 'success');
-                idEl.value = '';
-                modEl.value = '';
-                await loadCadastroData();
-            } else {
-                UI.showToast(res?.message || 'Erro ao cadastrar rádio.', 'error');
+        await withButtonLoading(btn, 'Cadastrando...', async () => {
+            try {
+                const res = await API.request({ method: 'POST', data: { action: 'cadastrarRadio', id, modelo, senhaAdmin: state.adminPassInMemory } });
+                if (res && res.success) {
+                    UI.showToast(`Rádio ${id} cadastrado com sucesso!`, 'success');
+                    idEl.value = '';
+                    modEl.value = '';
+                    await loadCadastroData({ radios: true });
+                    idEl.focus();
+                } else {
+                    UI.showToast(res?.message || 'Erro ao cadastrar rádio.', 'error');
+                }
+            } catch (err) {
+                UI.showToast(`Erro: ${err.message}`, 'error');
             }
-        } catch (err) {
-            UI.showToast(`Erro: ${err.message}`, 'error');
-        }
+        });
     }
 
     async function cadastrarBateria() {
         const idEl = document.getElementById('bateriaId');
         const modEl = document.getElementById('bateriaModelo');
-        const id = (idEl?.value || '').trim();
-        const modelo = (modEl?.value || '').trim();
-        if (!id || !modelo) return UI.showToast('Preencha o ID e o Modelo/Capacidade da bateria.', 'error');
+        const btn = document.querySelector('#tab-baterias .btn-primary');
+        if (btn && btn.disabled) return;
+        const id = (idEl?.value || '').trim().toUpperCase();
+        const modelo = (modEl?.value || '').trim().toUpperCase();
+        if (!id || !modelo) return UI.showToast('Preencha o ID e o Modelo da bateria.', 'error');
 
-        try {
-            const res = await API.request({ method: 'POST', data: { action: 'cadastrarBateria', id, modelo } });
-            if (res && res.success) {
-                UI.showToast(`Bateria ${id} cadastrada com sucesso!`, 'success');
-                idEl.value = '';
-                modEl.value = '';
-                await loadCadastroData();
-            } else {
-                UI.showToast(res?.message || 'Erro ao cadastrar bateria.', 'error');
+        await withButtonLoading(btn, 'Cadastrando...', async () => {
+            try {
+                const res = await API.request({ method: 'POST', data: { action: 'cadastrarBateria', id, modelo, senhaAdmin: state.adminPassInMemory } });
+                if (res && res.success) {
+                    UI.showToast(`Bateria ${id} cadastrada com sucesso!`, 'success');
+                    idEl.value = '';
+                    modEl.value = '';
+                    await loadCadastroData({ baterias: true });
+                    idEl.focus();
+                } else {
+                    UI.showToast(res?.message || 'Erro ao cadastrar bateria.', 'error');
+                }
+            } catch (err) {
+                UI.showToast(`Erro: ${err.message}`, 'error');
             }
-        } catch (err) {
-            UI.showToast(`Erro: ${err.message}`, 'error');
-        }
+        });
     }
 
     async function cadastrarColaborador() {
         const nomeEl = document.getElementById('colabNome');
         const setorEl = document.getElementById('colabSetor');
-        const nome = (nomeEl?.value || '').trim();
-        const setor = (setorEl?.value || '').trim();
-        if (!nome || !setor) return UI.showToast('Preencha o Nome Completo e a Função / Setor.', 'error');
+        const btn = document.querySelector('#tab-colabs .btn-primary');
+        if (btn && btn.disabled) return;
+        const nome = (nomeEl?.value || '').trim().toUpperCase();
+        const setor = (setorEl?.value || '').trim().toUpperCase();
+        if (!nome || !setor) return UI.showToast('Preencha o Nome e a Função.', 'error');
 
-        try {
-            const res = await API.request({ method: 'POST', data: { action: 'cadastrarColaborador', nome, setor } });
-            if (res && res.success) {
-                UI.showToast(`Colaborador ${nome} cadastrado!`, 'success');
-                nomeEl.value = '';
-                setorEl.value = '';
-                await loadCadastroData();
-            } else {
-                UI.showToast(res?.message || 'Erro ao cadastrar colaborador.', 'error');
+        await withButtonLoading(btn, 'Cadastrando...', async () => {
+            try {
+                const res = await API.request({ method: 'POST', data: { action: 'cadastrarColaborador', nome, setor, senhaAdmin: state.adminPassInMemory } });
+                if (res && res.success) {
+                    UI.showToast(`Colaborador ${nome} cadastrado!`, 'success');
+                    nomeEl.value = '';
+                    setorEl.value = '';
+                    await loadCadastroData({ colabs: true });
+                    nomeEl.focus();
+                } else {
+                    UI.showToast(res?.message || 'Erro ao cadastrar colaborador.', 'error');
+                }
+            } catch (err) {
+                UI.showToast(`Erro: ${err.message}`, 'error');
             }
-        } catch (err) {
-            UI.showToast(`Erro: ${err.message}`, 'error');
-        }
+        });
     }
 
     // --- Edição ---
@@ -1054,9 +1415,11 @@
         state.pendingEdit = { type: 'radio', originalKey: r.id };
         document.getElementById('modalEditTitle').textContent = `Editar Rádio ${r.id}`;
         document.getElementById('editField1Label').textContent = 'ID do Rádio';
-        document.getElementById('editField1').value = r.id;
+        document.getElementById('editField1').placeholder = 'Ex: MOTG2-01';
+        document.getElementById('editField1').value = (r.id || '').toUpperCase();
         document.getElementById('editField2Label').textContent = 'Modelo';
-        document.getElementById('editField2').value = r.modelo;
+        document.getElementById('editField2').placeholder = 'Ex: Motorola';
+        document.getElementById('editField2').value = (r.modelo || '').toUpperCase();
         UI.openModal('modalEdit');
     }
 
@@ -1066,9 +1429,11 @@
         state.pendingEdit = { type: 'bateria', originalKey: b.id };
         document.getElementById('modalEditTitle').textContent = `Editar Bateria ${b.id}`;
         document.getElementById('editField1Label').textContent = 'ID da Bateria';
-        document.getElementById('editField1').value = b.id;
-        document.getElementById('editField2Label').textContent = 'Modelo / Capacidade';
-        document.getElementById('editField2').value = b.modelo;
+        document.getElementById('editField1').placeholder = 'Ex: BATG2-01';
+        document.getElementById('editField1').value = (b.id || '').toUpperCase();
+        document.getElementById('editField2Label').textContent = 'Modelo';
+        document.getElementById('editField2').placeholder = 'Ex: Motorola';
+        document.getElementById('editField2').value = (b.modelo || '').toUpperCase();
         UI.openModal('modalEdit');
     }
 
@@ -1077,38 +1442,52 @@
         if (!c) return;
         state.pendingEdit = { type: 'colab', originalKey: c.nome };
         document.getElementById('modalEditTitle').textContent = 'Editar Colaborador';
-        document.getElementById('editField1Label').textContent = 'Nome Completo';
-        document.getElementById('editField1').value = c.nome;
-        document.getElementById('editField2Label').textContent = 'Função / Setor';
-        document.getElementById('editField2').value = c.setor;
+        document.getElementById('editField1Label').textContent = 'Nome';
+        document.getElementById('editField1').placeholder = 'Ex: Ana F.';
+        document.getElementById('editField1').value = (c.nome || '').toUpperCase();
+        document.getElementById('editField2Label').textContent = 'Função';
+        document.getElementById('editField2').placeholder = 'Ex: Maquinista, TO, OOF';
+        document.getElementById('editField2').value = (c.setor || '').toUpperCase();
         UI.openModal('modalEdit');
     }
 
     async function saveEdit() {
-        const v1 = (document.getElementById('editField1')?.value || '').trim();
-        const v2 = (document.getElementById('editField2')?.value || '').trim();
+        const btn = document.querySelector('#modalEdit .modal-footer .btn-primary');
+        if (btn && btn.disabled) return;
+
+        const v1 = (document.getElementById('editField1')?.value || '').trim().toUpperCase();
+        const v2 = (document.getElementById('editField2')?.value || '').trim().toUpperCase();
         if (!v1 || !v2) return UI.showToast('Preencha todos os campos.', 'error');
 
         const { type, originalKey } = state.pendingEdit || {};
         if (!type) return;
-
         let payload;
-        if (type === 'radio') payload = { action: 'editarRadio', originalId: originalKey, id: v1, modelo: v2 };
-        else if (type === 'bateria') payload = { action: 'editarBateria', originalId: originalKey, id: v1, modelo: v2 };
-        else payload = { action: 'editarColaborador', originalNome: originalKey, nome: v1, setor: v2 };
-
-        try {
-            const res = await API.request({ method: 'POST', data: payload });
-            if (res && res.success) {
-                UI.closeModal('modalEdit');
-                UI.showToast('Registro atualizado com sucesso!', 'success');
-                await loadCadastroData();
-            } else {
-                UI.showToast(res?.message || 'Erro ao atualizar.', 'error');
-            }
-        } catch (err) {
-            UI.showToast(`Erro: ${err.message}`, 'error');
+        let targetRefresh;
+        if (type === 'radio') {
+            payload = { action: 'editarRadio', originalId: originalKey, id: v1, modelo: v2, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { radios: true };
+        } else if (type === 'bateria') {
+            payload = { action: 'editarBateria', originalId: originalKey, id: v1, modelo: v2, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { baterias: true };
+        } else {
+            payload = { action: 'editarColaborador', originalNome: originalKey, nome: v1, setor: v2, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { colabs: true };
         }
+
+        await withButtonLoading(btn, 'Salvando...', async () => {
+            try {
+                const res = await API.request({ method: 'POST', data: payload });
+                if (res && res.success) {
+                    UI.closeModal('modalEdit');
+                    UI.showToast('Registro atualizado com sucesso!', 'success');
+                    await loadCadastroData(targetRefresh);
+                } else {
+                    UI.showToast(res?.message || 'Erro ao atualizar.', 'error');
+                }
+            } catch (err) {
+                UI.showToast(`Erro: ${err.message}`, 'error');
+            }
+        });
     }
 
     // --- Exclusão ---
@@ -1122,23 +1501,34 @@
         const { type, key } = state.pendingDelete || {};
         if (!type) return;
 
+        const btn = document.querySelector('#modalConfirmDelete .modal-footer .btn-danger');
         let payload;
-        if (type === 'radio') payload = { action: 'excluirRadio', id: key };
-        else if (type === 'bateria') payload = { action: 'excluirBateria', id: key };
-        else payload = { action: 'excluirColaborador', nome: key };
-
-        try {
-            const res = await API.request({ method: 'POST', data: payload });
-            if (res && res.success) {
-                UI.closeModal('modalConfirmDelete');
-                UI.showToast('Registro excluído.', 'info');
-                await loadCadastroData();
-            } else {
-                UI.showToast(res?.message || 'Erro ao excluir.', 'error');
-            }
-        } catch (err) {
-            UI.showToast(`Erro: ${err.message}`, 'error');
+        let targetRefresh;
+        if (type === 'radio') {
+            payload = { action: 'excluirRadio', id: key, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { radios: true };
+        } else if (type === 'bateria') {
+            payload = { action: 'excluirBateria', id: key, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { baterias: true };
+        } else {
+            payload = { action: 'excluirColaborador', nome: key, senhaAdmin: state.adminPassInMemory };
+            targetRefresh = { colabs: true };
         }
+
+        await withButtonLoading(btn, 'Excluindo...', async () => {
+            try {
+                const res = await API.request({ method: 'POST', data: payload });
+                if (res && res.success) {
+                    UI.closeModal('modalConfirmDelete');
+                    UI.showToast('Registro excluído.', 'info');
+                    await loadCadastroData(targetRefresh);
+                } else {
+                    UI.showToast(res?.message || 'Erro ao excluir.', 'error');
+                }
+            } catch (err) {
+                UI.showToast(`Erro: ${err.message}`, 'error');
+            }
+        });
     }
 
     // ============================================================
@@ -1147,8 +1537,9 @@
     async function loadHistorico() {
         try {
             const res = await API.request({ method: 'GET', data: { action: 'getMovimentacoes' } });
-            state.movimentacoes = (res?.movimentacoes || []).map(m => ({
+            state.movimentacoes = (res?.movimentacoes || []).map((m, idx) => ({
                 ...m,
+                _orderIdx: idx,
                 categoria: m.categoria || (String(m.radioId || '').toUpperCase().startsWith('BAT') ? 'BATERIA' : 'RADIO')
             }));
             state.histPage = 1;
@@ -1162,7 +1553,12 @@
         const dtInicio = parseLocalDate(state.histDataInicio, false);
         const dtFim = parseLocalDate(state.histDataFim, true);
 
-        const ordered = [...state.movimentacoes].sort((a, b) => new Date(b.dataHora) - new Date(a.dataHora));
+        const ordered = [...state.movimentacoes].sort((a, b) => {
+            const tb = new Date(b.dataHora).getTime() || 0;
+            const ta = new Date(a.dataHora).getTime() || 0;
+            if (tb !== ta) return tb - ta;
+            return (b._orderIdx || 0) - (a._orderIdx || 0);
+        });
 
         return ordered.filter(m => {
             if (dtInicio && new Date(m.dataHora) < dtInicio) return false;
@@ -1273,7 +1669,7 @@
                     return `
                         <article class="mobile-item-card">
                             <div class="mobile-card-top">
-                                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                                <div class="mobile-card-title-row">
                                     <span class="mono-num muted">#${num}</span>
                                     <span class="mono-id">${UI.escHtml(m.radioId)}</span>
                                     ${catBadge}
@@ -1360,12 +1756,12 @@
         // Cabeçalho
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(15);
-        doc.setTextColor(15, 23, 42);
+        doc.setTextColor(31, 36, 33); // #1f2421
         doc.text('RádioCtrl — Relatório de Histórico de Movimentações', 14, 16);
 
         doc.setFont('helvetica', 'normal');
         doc.setFontSize(9);
-        doc.setTextColor(71, 85, 105);
+        doc.setTextColor(92, 99, 94); // #5c635e
         doc.text(`Emitido em: ${new Date().toLocaleString('pt-BR')}`, 14, 22);
 
         const filtros = [];
@@ -1379,11 +1775,11 @@
         doc.text(`Filtros aplicados: ${filtroTexto}`, 14, 27);
 
         // Resumo numérico
-        doc.setFillColor(241, 245, 249);
+        doc.setFillColor(246, 244, 239); // #f6f4ef
         doc.roundedRect(14, 31, 269, 10, 2, 2, 'F');
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(9.5);
-        doc.setTextColor(15, 23, 42);
+        doc.setTextColor(31, 36, 33); // #1f2421
         doc.text(`Total de Registros: ${total}     |     Retiradas: ${retiradas}     |     Devoluções / Manutenções: ${devManut}`, 18, 37.5);
 
         const bodyRows = rows.map((m, idx) => [
@@ -1401,14 +1797,14 @@
             startY: 45,
             head: [['#', 'Data/Hora', 'ID Equipamento', 'Tipo Item', 'Colaborador', 'Função', 'Tipo Movimentação', 'Observação / Justificativa']],
             body: bodyRows,
-            styles: { fontSize: 8, cellPadding: 2.5, textColor: [30, 41, 59] },
-            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
-            alternateRowStyles: { fillColor: [248, 250, 252] },
+            styles: { fontSize: 8, cellPadding: 2.5, textColor: [31, 41, 55] }, // #1f2937
+            headStyles: { fillColor: [47, 93, 80], textColor: [255, 255, 255], fontStyle: 'bold' }, // #2f5d50 / #ffffff
+            alternateRowStyles: { fillColor: [250, 249, 246] }, // #faf9f6
             margin: { left: 14, right: 14 },
             didDrawPage: (data) => {
                 const pageCount = doc.internal.getNumberOfPages();
                 doc.setFontSize(8);
-                doc.setTextColor(100, 116, 139);
+                doc.setTextColor(138, 144, 139); // #8a908b
                 doc.text(
                     `2026 - Marlon Fernandes & Larissa Teixeira — Sistema Inteligente de Gestão de Rádios`,
                     14,
@@ -1446,8 +1842,10 @@
         setDashboardCategoryFilter,
         setDashboardStatusFilter,
         onDashboardSearch,
+        selectEquipment,
         selectColaborador,
         registrarMovimentacao,
+        confirmTerceiroDevolucao,
         quickReturn,
         openManutModal,
         confirmManutencao,
